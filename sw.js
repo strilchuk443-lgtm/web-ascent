@@ -1,5 +1,5 @@
-// Web Ascent: робота без інтернету. Версія збірки: b74d34d437
-const CACHE = "wa-b74d34d437";
+// Web Ascent: робота без інтернету. Версія збірки: 96ab7fe223
+const CACHE = "wa-96ab7fe223";
 const CORE = ["./", "./index.html", "./manifest.webmanifest", "./icon-192.png", "./icon-512.png", "./apple-touch-icon.png"];
 self.addEventListener("install", (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(CORE)).then(() => self.skipWaiting())); });
 self.addEventListener("activate", (e) => { e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim())); });
