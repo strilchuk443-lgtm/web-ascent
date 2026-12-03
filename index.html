@@ -790,6 +790,7 @@ mark { background: var(--warn-soft); color: inherit; border-radius: 3px; padding
 .sql-fmt-h { display: flex; gap: 12px; align-items: center; }
 .sql-fmt-l { padding-left: 20px; margin: 10px 0; }
 .sql-fmt-l li { margin: 4px 0; }
+.pk-file { cursor: pointer; }
 .pk-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 16px; }
 .pk-tabs .chip { font-size: 14px; padding: 7px 14px; cursor: pointer; }
 .pk-prog-h { margin-bottom: 8px; }
@@ -14286,12 +14287,12 @@ function sqlExplain(m) {
   return 'База повідомила про помилку: ' + s;
 }
 const sqlNoComments = (code) => String(code).replace(/--[^\n]*/g, ' ').replace(/\/\*[\s\S]*?\*\//g, ' ');
-async function runSql(t, code) {
+async function runSql(t, code, mk) {
   let S; try { S = await sqlLoad(); } catch (e) { return { t: 'sys', m: 'Не вдалося запустити рушій SQL. Перезавантажте сторінку й спробуйте ще раз.' }; }
   const src = sqlNoComments(code);
   if (!src.trim()) return { t: 'sqlerr', m: 'empty' };
   let user, ref;
-  try { user = sqlFresh(S); ref = sqlFresh(S); } catch (e) { return { t: 'sys', m: 'Не вдалося створити навчальну базу: ' + String((e && e.message) || e) }; }
+  try { const f = mk || sqlFresh; user = f(S); ref = f(S); } catch (e) { return { t: 'sys', m: 'Не вдалося створити навчальну базу: ' + String((e && e.message) || e) }; }
   try {
     let ures; try { ures = user.exec(code); } catch (e) { return { t: 'sqlerr', m: String((e && e.message) || e) }; }
     const rres = ref.exec(t.solution);
@@ -14444,13 +14445,14 @@ const spStage = (n) => SQLP_STAGES.find((x) => x[0] === n) || [n, '', ''];
 const SP = { out: '', busy: false, ok: null };
 function spTabs(cur) {
   const t = (id, label) => '<button class="chip' + (cur === id ? ' on' : '') + '" data-act="spGo" data-v="' + id + '"' + (cur === id ? ' aria-current="page"' : '') + '>' + label + '</button>';
-  return '<div class="pk-tabs" role="navigation" aria-label="Практикум">' + t('tasks', '🧩 Задачі') + t('notes', '📒 Мій конспект') + t('box', '🧪 Пісочниця') + '</div>';
+  return '<div class="pk-tabs" role="navigation" aria-label="Практикум">' + t('tasks', '🧩 Задачі') + t('notes', '📒 Мій конспект') + t('box', '🧪 Пісочниця') + t('my', '📁 Мої дані') + '</div>';
 }
 function viewSqlPath() {
   const tab = V.tab || 'tasks';
   const n = spCount(), all = SQLP_TASKS.length, nx = spNext();
   let h = '<header class="mod-head"><p class="eyebrow">SQL · навчання через задачі</p><h1 class="page-title">SQL-практикум</h1><p class="lede">Від першого SELECT до аналітичних запитів рівня Pro. Кожна задача — робоча ситуація: читаєте постановку, пробуєте, за потреби берете підказку, а після розв’язання — короткий розбір. Усе нове, що ви дізналися, само складається в конспект.</p></header>' + spTabs(tab);
   if (tab === 'notes') return h + spNotes();
+  if (tab === 'my') return h + viewMyData();
   if (tab === 'box') return h + viewSqlBox().replace(/^<header[\s\S]*?<\/header>/, '');
   h += '<section class="block pk-prog"><div class="pk-prog-h"><b>' + n + ' з ' + all + '</b> задач розв’язано</div><span class="hub-bar" aria-hidden="true"><i style="width:' + Math.round(n * 100 / all) + '%"></i></span>' +
     (nx ? '<div class="cta-row"><button class="btn primary" data-act="spOpen" data-id="' + nx.id + '">' + (n ? 'Продовжити: ' : 'Почати: ') + 'задача ' + nx.n + ' · ' + esc(nx.title) + ' →</button></div>' : '<p><b>Усі задачі розв’язано! 🎉</b> Перегляньте конспект або поверніться до будь-якої задачі.</p>') + '</section>';
@@ -14472,17 +14474,22 @@ function spNotes() {
   });
   return h;
 }
+const spMy = () => (V.my ? ' data-my="1"' : '');
+function spCtx() {
+  if (V.my && typeof MY !== 'undefined' && MY.ds) return { my: true, list: MY.ds.tasks || [], st: myS(), get: (id) => (MY.ds.tasks || []).find((x) => x.id === id), fresh: myFresh, schema: () => mySchemaHTML(false), save: () => myPersist(), solved: () => { act('ex'); myPersist(); saveLocal(); } };
+  return { my: false, list: SQLP_TASKS, st: spS(), get: (id) => SPT[id], fresh: (S) => sqlFresh(S), schema: () => sqlSchemaHTML(false), save: () => saveLocal(), solved: () => { act('ex'); touch(); } };
+}
 function viewSqlTask() {
-  const t = SPT[V.id]; if (!t) { V = { name: 'sqlpath' }; return viewSqlPath(); }
-  const s = spS(); const sg = spStage(t.st); const code = s.code[t.id] != null ? s.code[t.id] : t.starter; const hn = s.hints[t.id] || 0;
-  const prev = SQLP_TASKS[t.n - 2], nxt = SQLP_TASKS[t.n];
-  return '<div class="crumbs"><button class="link" data-act="spGo" data-v="tasks">← Усі задачі</button></div>' +
-    '<header class="mod-head"><p class="eyebrow">Етап ' + t.st + ' · ' + esc(sg[1]) + ' · задача ' + t.n + ' з ' + SQLP_TASKS.length + (s.done[t.id] ? ' · ✓ розв’язано' : '') + '</p><h1 class="page-title">' + esc(t.title) + '</h1></header>' +
+  const t = spCtx().get(V.id); if (!t) { V = { name: 'sqlpath', tab: V.my ? 'my' : 'tasks' }; return viewSqlPath(); }
+  const s = spCtx().st; const sg = spStage(t.st); const code = s.code[t.id] != null ? s.code[t.id] : t.starter; const hn = s.hints[t.id] || 0;
+  const prev = spCtx().list[t.n - 2], nxt = spCtx().list[t.n];
+  return '<div class="crumbs"><button class="link" data-act="spGo" data-v="' + (V.my ? 'my' : 'tasks') + '">← ' + (V.my ? 'Мої дані' : 'Усі задачі') + '</button></div>' +
+    '<header class="mod-head"><p class="eyebrow">Етап ' + t.st + ' · ' + esc(sg[1]) + ' · задача ' + t.n + ' з ' + spCtx().list.length + (s.done[t.id] ? ' · ✓ розв’язано' : '') + '</p><h1 class="page-title">' + esc(t.title) + '</h1></header>' +
     '<div class="pk-grid"><div class="pk-left">' +
       '<section class="pk-card pk-story"><p class="eyebrow">Ситуація</p><p>' + spFmt(t.story) + '</p></section>' +
       '<section class="pk-card pk-task"><p class="eyebrow">Завдання</p><p>' + spFmt(t.task) + '</p></section>' +
       '<details class="pk-card pk-learn"' + (t.check ? '' : ' open') + '><summary>' + (t.check ? '🧠 Контрольна: спробуйте без теорії (натисніть, щоб підглянути)' : '📘 Що знадобиться: ' + esc(t.learn[0])) + '</summary>' + (t.check ? '<p><b>' + esc(t.learn[0]) + '.</b> ' : '<p>') + spFmt(t.learn[1]) + '</p>' + codeBlock('sql', t.syntax) + '</details>' +
-      sqlSchemaHTML(false) +
+      spCtx().schema() +
     '</div><div class="pk-right">' +
       '<label class="sr" for="spq">Ваш SQL-запит</label><textarea id="spq" class="editor sql-box" spellcheck="false" autocapitalize="off" autocomplete="off" rows="9">' + esc(code) + '</textarea>' +
       '<div class="cta-row pk-btns"><button class="btn ghost" data-act="spRun"' + (SP.busy ? ' disabled' : '') + '>▶ Виконати <kbd>Ctrl+Enter</kbd></button><button class="btn primary" data-act="spCheck"' + (SP.busy ? ' disabled' : '') + '>✓ Перевірити</button></div>' +
@@ -14490,29 +14497,29 @@ function viewSqlTask() {
       '<div id="sphints">' + spHintsHTML(t) + '</div>' +
       '<div id="spout" aria-live="polite">' + (SP.id === t.id && SP.out ? SP.out : (s.done[t.id] ? spSuccessHTML(t, null) : '<p class="muted small">Натисніть «Виконати», щоб побачити результат запиту, або «Перевірити», щоб звірити з умовою.</p>')) + '</div>' +
     '</div></div>' +
-    '<div class="pager">' + (prev ? '<button class="btn ghost" data-act="spOpen" data-id="' + prev.id + '">← ' + esc(prev.title) + '</button>' : '<span></span>') + (nxt ? '<button class="btn ghost" data-act="spOpen" data-id="' + nxt.id + '">' + esc(nxt.title) + ' →</button>' : '') + '</div>';
+    '<div class="pager">' + (prev ? '<button class="btn ghost" data-act="spOpen" data-id="' + prev.id + '"' + spMy() + '>← ' + esc(prev.title) + '</button>' : '<span></span>') + (nxt ? '<button class="btn ghost" data-act="spOpen" data-id="' + nxt.id + '"' + spMy() + '>' + esc(nxt.title) + ' →</button>' : '') + '</div>';
 }
 const spHintLabel = (hn, n) => hn >= n ? '💡 Усі підказки відкрито' : hn ? '💡 Ще підказка (' + hn + ' з ' + n + ')' : '💡 Підказка';
 function spHintsHTML(t) {
-  const s = spS(); const hn = s.hints[t.id] || 0; let h = '';
+  const s = spCtx().st; const hn = s.hints[t.id] || 0; let h = '';
   if (hn) h += '<div class="pk-hints">' + t.hints.slice(0, hn).map((x, i) => '<div class="pk-hint"><p class="eyebrow">Підказка ' + (i + 1) + '</p><p>' + (i === t.hints.length - 1 && /^(SELECT|WITH|INSERT|UPDATE|DELETE|CREATE|…)/i.test(x) ? '<code class="pk-code">' + esc(x) + '</code>' : spFmt(x)) + '</p></div>').join('') + '</div>';
   if (s.shown[t.id]) h += '<div class="pk-card pk-sol"><p class="eyebrow">Еталонне рішення</p>' + codeBlock('sql', t.solution.trim()) + '<div class="cta-row"><button class="btn ghost small" data-act="spPaste">Вставити в редактор</button></div><p class="muted small">Спробуйте набрати його самостійно, а не копіювати: так рука й голова запам’ятовують краще.</p></div>';
   return h;
 }
 function spSuccessHTML(t, r) {
-  const d = spS().done[t.id]; const nxt = SQLP_TASKS[t.n];
+  const d = spCtx().st.done[t.id]; const nxt = spCtx().list[t.n];
   return '<div class="banner ok pk-win"><p><b>✓ Розв’язано!</b>' + (d && d.tries === 1 && !d.hints && !d.help ? ' З першої спроби й без підказок.' : '') + '</p></div>' +
     '<section class="pk-card pk-explain"><p class="eyebrow">Розбір</p><p>' + spFmt(t.explain) + '</p><p class="pk-remember">🧠 <b>Запам’ятайте:</b> ' + spFmt(t.remember) + '</p>' +
     (r && r.table ? r.table : '') + '<details><summary class="small">Еталонне рішення</summary>' + codeBlock('sql', t.solution.trim()) + '</details></section>' +
-    '<div class="cta-row">' + (nxt ? '<button class="btn primary" data-act="spOpen" data-id="' + nxt.id + '">Наступна задача: ' + esc(nxt.title) + ' →</button>' : '<button class="btn primary" data-act="spGo" data-v="notes">Відкрити конспект →</button>') + '</div>';
+    '<div class="cta-row">' + (nxt ? '<button class="btn primary" data-act="spOpen" data-id="' + nxt.id + '"' + spMy() + '>Наступна задача: ' + esc(nxt.title) + ' →</button>' : '<button class="btn primary" data-act="spGo" data-v="' + (V.my ? 'my' : 'notes') + '">' + (V.my ? 'До моїх даних →' : 'Відкрити конспект →') + '</button>') + '</div>';
 }
-function spSaveCode() { const ta = $('#spq'); if (ta && SPT[V.id]) { spS().code[V.id] = ta.value; saveLocal(); } }
+function spSaveCode() { const ta = $('#spq'); if (ta && spCtx().get(V.id)) { spCtx().st.code[V.id] = ta.value; spCtx().save(); } }
 async function spRun() {
-  const t = SPT[V.id]; const ta = $('#spq'); if (!t || !ta || SP.busy) return; spSaveCode();
+  const t = spCtx().get(V.id); const ta = $('#spq'); if (!t || !ta || SP.busy) return; spSaveCode();
   SP.busy = true; const o = $('#spout'); if (o) o.innerHTML = '<div class="banner info">Виконується…</div>';
   let html = '';
   try {
-    const S = await sqlLoad(); const db = sqlFresh(S);
+    const S = await sqlLoad(); const db = spCtx().fresh(S);
     try {
       const res = db.exec(ta.value); const ch = db.getRowsModified();
       html = res.length ? res.map((r, i) => sqlTable(r, 100, res.length > 1 ? 'Результат ' + (i + 1) : 'Результат')).join('') : '<div class="banner ok">Виконано' + (ch ? ': змінено рядків — ' + ch : '') + '.</div>';
@@ -14524,10 +14531,10 @@ async function spRun() {
   SP.busy = false; SP.id = t.id; SP.out = html; const o2 = $('#spout'); if (o2) o2.innerHTML = html;
 }
 async function spCheck() {
-  const t = SPT[V.id]; const ta = $('#spq'); if (!t || !ta || SP.busy) return; spSaveCode();
+  const t = spCtx().get(V.id); const ta = $('#spq'); if (!t || !ta || SP.busy) return; spSaveCode();
   SP.busy = true; const o = $('#spout'); if (o) o.innerHTML = '<div class="banner info">Перевіряю…</div>';
-  const s = spS(); s.tries = s.tries || {}; s.tries[t.id] = (s.tries[t.id] || 0) + 1;
-  let r; try { r = await runSql(t, ta.value); } catch (e) { r = { t: 'sys', m: 'Під час перевірки сталася помилка: ' + String((e && e.message) || e) }; } let html;
+  const s = spCtx().st; s.tries = s.tries || {}; s.tries[t.id] = (s.tries[t.id] || 0) + 1;
+  let r; try { r = await runSql(t, ta.value, spCtx().fresh); } catch (e) { r = { t: 'sys', m: 'Під час перевірки сталася помилка: ' + String((e && e.message) || e) }; } let html;
   if (r.t === 'sys') html = '<div class="banner bad">' + esc(r.m) + '</div>';
   else if (r.t === 'sqlerr') html = r.m === 'empty' ? '<div class="banner warn">Напишіть запит у редакторі.</div>' : '<div class="banner bad"><b>✕ Помилка в SQL</b><p>' + esc(sqlExplain(r.m)) + '</p><p class="mono small raw">' + esc(r.m) + '</p></div>';
   else {
@@ -14535,7 +14542,7 @@ async function spCheck() {
     if (pass) {
       const first = !s.done[t.id];
       s.done[t.id] = s.done[t.id] || { at: Date.now(), tries: s.tries[t.id], hints: s.hints[t.id] || 0, help: !!s.shown[t.id] };
-      if (first) { act('ex'); touch(); }
+      if (first) spCtx().solved();
       html = spSuccessHTML(t, r);
     } else {
       html = '<div class="banner bad"><b>Ще не зовсім.</b> Пройдено ' + r.res.filter((x) => x.ok).length + ' з ' + r.res.length + ' перевірок.</div><ul class="checks">' + r.res.map((x) => '<li class="ck ' + (x.ok ? 'ok' : 'bad') + '"><span class="ck-m" aria-hidden="true">' + (x.ok ? '✓' : '✕') + '</span><div><div>' + esc(x.n) + '</div>' + (x.ok || !x.m ? '' : '<div class="why">' + esc(x.m) + '</div>') + '</div></li>').join('') + '</ul>' + (r.table || '') + (r.expect || '') +
@@ -14555,13 +14562,13 @@ function spPickCard() {
 root.addEventListener('click', (e) => {
   const t = e.target.closest('[data-act]'); if (!t || t.disabled) return; const a = t.dataset.act;
   if (a === 'spGo') { st.sqlMode = 'sqlp'; go({ name: 'sqlpath', tab: t.dataset.v || 'tasks' }); }
-  else if (a === 'spOpen') { spSaveCode(); SP.out = ''; SP.id = null; st.sqlMode = 'sqlp'; go({ name: 'sqlptask', id: t.dataset.id }); }
+  else if (a === 'spOpen') { spSaveCode(); SP.out = ''; SP.id = null; st.sqlMode = 'sqlp'; go({ name: 'sqlptask', id: t.dataset.id, my: t.dataset.my === '1' }); }
   else if (a === 'spRun') spRun();
   else if (a === 'spCheck') spCheck();
-  else if (a === 'spHint') { const tk = SPT[V.id]; const s = spS(); s.hints[V.id] = Math.min((s.hints[V.id] || 0) + 1, tk.hints.length); saveLocal(); const h = $('#sphints'); if (h) h.innerHTML = spHintsHTML(tk); t.textContent = spHintLabel(s.hints[V.id], tk.hints.length); if (s.hints[V.id] >= tk.hints.length) t.disabled = true; }
-  else if (a === 'spSol') { const s = spS(); s.shown[V.id] = true; saveLocal(); const h = $('#sphints'); if (h) h.innerHTML = spHintsHTML(SPT[V.id]); }
-  else if (a === 'spPaste') { const ta = $('#spq'); if (ta) { ta.value = SPT[V.id].solution.trim() + '\n'; ta.focus(); spSaveCode(); } }
-  else if (a === 'spResetCode') { const ta = $('#spq'); if (ta) { ta.value = SPT[V.id].starter; ta.focus(); spSaveCode(); } }
+  else if (a === 'spHint') { const tk = spCtx().get(V.id); const s = spCtx().st; s.hints[V.id] = Math.min((s.hints[V.id] || 0) + 1, tk.hints.length); spCtx().save(); const h = $('#sphints'); if (h) h.innerHTML = spHintsHTML(tk); t.textContent = spHintLabel(s.hints[V.id], tk.hints.length); if (s.hints[V.id] >= tk.hints.length) t.disabled = true; }
+  else if (a === 'spSol') { const s = spCtx().st; s.shown[V.id] = true; spCtx().save(); const h = $('#sphints'); if (h) h.innerHTML = spHintsHTML(spCtx().get(V.id)); }
+  else if (a === 'spPaste') { const ta = $('#spq'); if (ta) { ta.value = spCtx().get(V.id).solution.trim() + '\n'; ta.focus(); spSaveCode(); } }
+  else if (a === 'spResetCode') { const ta = $('#spq'); if (ta) { ta.value = spCtx().get(V.id).starter; ta.focus(); spSaveCode(); } }
 });
 root.addEventListener('keydown', (e) => {
   if (e.target && e.target.id === 'spq') {
@@ -14569,6 +14576,277 @@ root.addEventListener('keydown', (e) => {
     else if (e.key === 'Tab' && !e.shiftKey) { e.preventDefault(); const ta = e.target; const s0 = ta.selectionStart; ta.setRangeText('  ', s0, ta.selectionEnd, 'end'); }
   }
 });
+
+/* =====================  Мої дані: власні Excel/CSV у пісочниці + задачі від ШІ  ===================== */
+const MY = { ds: null, bytes: null, rev: null, loaded: false, loading: false, busy: '', err: '', msg: '', box: null, boxOut: '' };
+const myS = () => { const d = MY.ds; d.done = d.done || {}; d.code = d.code || {}; d.hints = d.hints || {}; d.shown = d.shown || {}; d.tries = d.tries || {}; return d; };
+/* ---- IndexedDB: дані лишаються на цьому пристрої ---- */
+function myIdb() { return new Promise((ok, no) => { try { const r = indexedDB.open('webascent-mydata', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); } catch (e) { no(e); } }); }
+async function myGet(k) { try { const d = await myIdb(); return await new Promise((ok) => { const r = d.transaction('kv').objectStore('kv').get(k); r.onsuccess = () => ok(r.result || null); r.onerror = () => ok(null); }); } catch (e) { return null; } }
+async function mySet(k, v) { try { const d = await myIdb(); return await new Promise((ok) => { const tx = d.transaction('kv', 'readwrite'); if (v === null) tx.objectStore('kv').delete(k); else tx.objectStore('kv').put(v, k); tx.oncomplete = () => ok(true); tx.onerror = () => ok(false); }); } catch (e) { return false; } }
+let myPT = 0;
+function myPersist() { clearTimeout(myPT); myPT = setTimeout(() => { if (MY.ds) mySet('ds', MY.ds); }, 300); }
+async function myLoad() {
+  if (MY.loaded || MY.loading) return; MY.loading = true;
+  const ds = await myGet('ds'); MY.ds = ds; MY.loaded = true; MY.loading = false;
+  if (ds) { try { await myBuild(); } catch (e) { MY.err = 'Не вдалося відкрити збережені дані: ' + (e.message || e); } }
+  if (V.name === 'sqlpath' || V.name === 'sqlptask') render();
+}
+/* ---- читання XLSX без сторонніх бібліотек: zip + XML ---- */
+async function myUnzip(buf) {
+  const dv = new DataView(buf), u8 = new Uint8Array(buf); let e = -1;
+  for (let i = buf.byteLength - 22; i >= Math.max(0, buf.byteLength - 70000); i--) if (dv.getUint32(i, true) === 0x06054b50) { e = i; break; }
+  if (e < 0) throw new Error('файл не схожий на .xlsx');
+  const n = dv.getUint16(e + 10, true); let p = dv.getUint32(e + 16, true); const files = {}; const td = new TextDecoder();
+  for (let k = 0; k < n; k++) {
+    const method = dv.getUint16(p + 10, true), csize = dv.getUint32(p + 20, true), nl = dv.getUint16(p + 28, true), xl = dv.getUint16(p + 30, true), cl = dv.getUint16(p + 32, true), lo = dv.getUint32(p + 42, true);
+    files[td.decode(u8.subarray(p + 46, p + 46 + nl))] = { method, csize, lo }; p += 46 + nl + xl + cl;
+  }
+  return async (name) => {
+    const f = files[name] || files[name.replace(/^\//, '')]; if (!f) return null;
+    const start = f.lo + 30 + dv.getUint16(f.lo + 26, true) + dv.getUint16(f.lo + 28, true); const data = u8.subarray(start, start + f.csize);
+    if (f.method === 0) return td.decode(data);
+    if (f.method !== 8 || typeof DecompressionStream === 'undefined') throw new Error('цей браузер не вміє розпаковувати .xlsx — збережіть файл як CSV');
+    const out = await new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer();
+    return td.decode(out);
+  };
+}
+const myXml = (t) => new DOMParser().parseFromString(t || '<x/>', 'application/xml');
+const myTags = (n, tag) => Array.from(n.getElementsByTagName(tag));
+const myColIdx = (ref) => { let c = 0; const m = /^[A-Z]+/.exec(ref || '') || ['A']; for (const ch of m[0]) c = c * 26 + ch.charCodeAt(0) - 64; return c - 1; };
+function myDate(v, withTime) {
+  const d = new Date(Math.round((v - 25569) * 864e5)); const p2 = (x) => String(x).padStart(2, '0');
+  const s = d.getUTCFullYear() + '-' + p2(d.getUTCMonth() + 1) + '-' + p2(d.getUTCDate());
+  return withTime && (v % 1) ? s + ' ' + p2(d.getUTCHours()) + ':' + p2(d.getUTCMinutes()) : s;
+}
+async function myReadXlsx(buf) {
+  const get = await myUnzip(buf);
+  const wb = myXml(await get('xl/workbook.xml')); const rels = myXml(await get('xl/_rels/workbook.xml.rels'));
+  const relMap = {}; myTags(rels, 'Relationship').forEach((r) => { relMap[r.getAttribute('Id')] = r.getAttribute('Target'); });
+  const ss = []; const sx = await get('xl/sharedStrings.xml');
+  if (sx) myTags(myXml(sx), 'si').forEach((si) => ss.push(myTags(si, 't').map((t) => t.textContent).join('')));
+  const dateFmt = {}; const sty = await get('xl/styles.xml'); const xfDate = [];
+  if (sty) {
+    const sd = myXml(sty); myTags(sd, 'numFmt').forEach((f) => { const code = (f.getAttribute('formatCode') || '').replace(/"[^"]*"|\[[^\]]*\]/g, ''); if (/[dy]/i.test(code) || /m{1,4}.*[dy]|[dy].*m/i.test(code)) dateFmt[f.getAttribute('numFmtId')] = /h/i.test(code) ? 'dt' : 'd'; });
+    const cx = sd.getElementsByTagName('cellXfs')[0];
+    if (cx) myTags(cx, 'xf').forEach((xf, i) => { const id = +xf.getAttribute('numFmtId'); xfDate[i] = (id >= 14 && id <= 17) || id === 22 || (id >= 45 && id <= 47) ? (id === 22 ? 'dt' : 'd') : dateFmt[id] || ''; });
+  }
+  const sheets = [];
+  for (const sh of myTags(wb, 'sheet')) {
+    const rid = sh.getAttribute('r:id') || sh.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'id');
+    let target = relMap[rid] || ''; target = target.replace(/^\//, ''); if (!/^xl\//.test(target)) target = 'xl/' + target;
+    const x = await get(target); if (!x) continue;
+    const doc = myXml(x); const rows = [];
+    myTags(doc, 'row').forEach((r) => {
+      const ri = (+r.getAttribute('r') || rows.length + 1) - 1; const row = rows[ri] = [];
+      myTags(r, 'c').forEach((c) => {
+        const t = c.getAttribute('t'), s = +c.getAttribute('s') || 0; const vEl = c.getElementsByTagName('v')[0]; let v = vEl ? vEl.textContent : null;
+        if (t === 's') v = ss[+v]; else if (t === 'inlineStr') v = myTags(c, 't').map((x) => x.textContent).join('');
+        else if (t === 'b') v = v === '1' ? 1 : 0; else if (t === 'e') v = null;
+        else if ((t === 'n' || !t) && v != null) { const num = +v; v = xfDate[s] ? myDate(num, xfDate[s] === 'dt') : num; }
+        row[myColIdx(c.getAttribute('r'))] = v;
+      });
+    });
+    sheets.push({ name: sh.getAttribute('name'), rows });
+  }
+  return sheets;
+}
+function myReadCsv(text) {
+  text = text.replace(/^﻿/, ''); const first = text.split('\n')[0];
+  const dl = [';', ',', '\t'].map((d) => [d, first.split(d).length]).sort((a, b) => b[1] - a[1])[0][0];
+  const rows = []; let row = [], cur = '', q = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (q) { if (ch === '"') { if (text[i + 1] === '"') { cur += '"'; i++; } else q = false; } else cur += ch; }
+    else if (ch === '"') q = true; else if (ch === dl) { row.push(cur); cur = ''; }
+    else if (ch === '\n' || ch === '\r') { if (ch === '\r' && text[i + 1] === '\n') i++; row.push(cur); rows.push(row); row = []; cur = ''; }
+    else cur += ch;
+  }
+  if (cur || row.length) { row.push(cur); rows.push(row); }
+  return rows;
+}
+/* ---- з матриці клітинок у таблиці ---- */
+const MY_RESERVED = /^(select|from|where|group|order|by|table|index|limit|join|on|as|and|or|not|in|is|null|values|insert|update|delete|create|drop|case|when|then|else|end|with|union|all|having|distinct|into|set|key|primary|default|check|references|left|right|inner|outer|cross|natural|using|exists|between|like|offset)$/i;
+function myIdent(s, fb) {
+  let x = String(s == null ? '' : s).toLowerCase().replace(/[’'ʼ`]/g, '').replace(/[^\p{L}\p{N}]+/gu, '_').replace(/^_+|_+$/g, '').slice(0, 40).replace(/_+$/, '');
+  if (!x) x = fb; if (/^\d/.test(x)) x = 'c_' + x; if (MY_RESERVED.test(x)) x += '_';
+  return x;
+}
+const MY_BLANK = /^(-|—|–|н\/д|n\/a|#n\/a|#н\/д|#value!|#ref!|#div\/0!|#знач!|#дел\/0!)$/i;
+const myNum = (v) => { if (typeof v === 'number') return v; if (typeof v !== 'string') return null; const t = v.trim().replace(/\s+/g, ''); if (!/^-?\d+([.,]\d+)?([eE][-+]?\d+)?$/.test(t)) return null; return +t.replace(',', '.'); };
+function myTable(sheetName, matrix, used) {
+  const keep = []; const orig = [];
+  for (let i = 0; i < matrix.length; i++) { const r = matrix[i]; if (r && r.some((v) => v != null && String(v).trim() !== '')) { keep.push(Array.from(r, (v) => (typeof v === 'string' && MY_BLANK.test(v.trim()) ? null : v))); orig.push(i + 1); } }
+  const rows = keep;
+  if (rows.length < 2) return null;
+  let hi = 0, best = -1;
+  rows.slice(0, 10).forEach((r, i) => { const filled = r.filter((v) => v != null && String(v).trim() !== '').length; const textual = r.filter((v) => typeof v === 'string' && v.trim() && myNum(v) == null).length; const sc = textual * 2 + filled; if (sc > best) { best = sc; hi = i; } });
+  const head = rows[hi]; const body = rows.slice(hi + 1); if (!body.length) return null;
+  const width = Math.max(head.length, ...body.slice(0, 200).map((r) => r.length));
+  const cols = []; const seen = {};
+  for (let c = 0; c < width; c++) {
+    const vals = body.map((r) => r[c]).map((v) => (v == null || String(v).trim() === '' ? null : typeof v === 'string' ? v.trim() : v));
+    const nonNull = vals.filter((v) => v != null); if (!nonNull.length && (head[c] == null || String(head[c]).trim() === '')) continue;
+    let name = myIdent(head[c], 'стовпець_' + (c + 1)); if (seen[name]) { let k = 2; while (seen[name + '_' + k]) k++; name += '_' + k; } seen[name] = 1;
+    const nums = nonNull.filter((v) => myNum(v) != null).length; const texts = nonNull.length - nums;
+    const dates = nonNull.filter((v) => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}/.test(v)).length;
+    let type = 'TEXT';
+    if (nonNull.length && nums === nonNull.length) type = nonNull.every((v) => Number.isInteger(myNum(v))) ? 'INTEGER' : 'REAL';
+    else if (nonNull.length && nums / nonNull.length >= 0.5) type = 'NUMERIC';
+    else if (nonNull.length && dates === nonNull.length) type = 'DATE';
+    const textEx = type === 'NUMERIC' ? Array.from(new Set(nonNull.filter((v) => myNum(v) == null).map(String))).slice(0, 3) : [];
+    const ex = Array.from(new Set(nonNull.map((v) => String(v)))).slice(0, 5).map((v) => v.slice(0, 40));
+    cols.push({ c, name, orig: head[c] == null ? '' : String(head[c]).trim(), type, nulls: vals.length - nonNull.length, texts, textEx, ex, distinct: new Set(nonNull.map(String)).size });
+  }
+  if (!cols.length) return null;
+  const data = body.slice(0, 50000).map((r) => cols.map((col) => { let v = r[col.c]; if (v == null || String(v).trim() === '') return null; if (typeof v === 'string') v = v.trim(); if (col.type !== 'TEXT' && col.type !== 'DATE') { const n = myNum(v); return n != null ? n : String(v); } return typeof v === 'number' && col.type === 'TEXT' ? String(v) : v; }));
+  let tname = myIdent(sheetName, 'аркуш'); while (used[tname]) tname += '_2'; used[tname] = 1;
+  return { name: tname, src: sheetName, headRow: orig[hi], cols: cols.map(({ c, ...x }) => x), rows: data, cut: body.length > 50000 };
+}
+async function myImport(file) {
+  MY.busy = 'Читаю файл…'; MY.err = ''; MY.msg = ''; render();
+  try {
+    const buf = await file.arrayBuffer(); let sheets;
+    if (/\.xlsx$/i.test(file.name)) sheets = await myReadXlsx(buf);
+    else if (/\.(csv|txt)$/i.test(file.name)) { let text; try { text = new TextDecoder('utf-8', { fatal: true }).decode(buf); } catch (e) { text = new TextDecoder('windows-1251').decode(buf); } sheets = [{ name: file.name.replace(/\.[^.]+$/, ''), rows: myReadCsv(text) }]; }
+    else throw new Error('потрібен файл .xlsx або .csv (старий .xls спершу збережіть як .xlsx)');
+    const used = {}; const tables = sheets.map((s) => myTable(s.name, s.rows, used)).filter(Boolean);
+    if (!tables.length) throw new Error('не знайшов жодної таблиці з шапкою й даними');
+    MY.ds = { file: file.name, at: Date.now(), tables, tasks: [] };
+    MY.busy = 'Будую базу…'; render(); await myBuild(); await mySet('ds', MY.ds);
+    MY.msg = 'Готово: ' + tables.length + ' ' + plural(tables.length, 'таблиця', 'таблиці', 'таблиць') + ', ' + tables.reduce((a, t) => a + t.rows.length, 0) + ' рядків.';
+  } catch (e) { MY.err = 'Не вдалося прочитати файл: ' + ((e && e.message) || e); }
+  MY.busy = ''; render();
+}
+async function myBuild() {
+  const S = await sqlLoad();
+  const mk = (rev) => {
+    const db = new S.Database();
+    MY.ds.tables.forEach((t) => {
+      db.run('CREATE TABLE "' + t.name + '" (' + t.cols.map((c) => '"' + c.name + '" ' + (c.type === 'DATE' ? 'TEXT' : c.type)).join(', ') + ')');
+      const stmt = db.prepare('INSERT INTO "' + t.name + '" VALUES (' + t.cols.map(() => '?').join(',') + ')');
+      db.run('BEGIN'); const rs = rev ? t.rows.slice().reverse() : t.rows; rs.forEach((r) => stmt.run(r)); db.run('COMMIT'); stmt.free();
+    });
+    const b = db.export(); db.close(); return b;
+  };
+  MY.bytes = mk(false); MY.rev = mk(true);
+}
+function myFresh(S) { const db = new S.Database(MY.bytes); return db; }
+function mySchemaHTML(open) {
+  if (!MY.ds) return '';
+  return '<details class="sql-schema"' + (open ? ' open' : '') + '><summary>Мої таблиці: ' + MY.ds.tables.length + '</summary><ul>' + MY.ds.tables.map((t) => '<li><code>' + esc(t.name) + '</code> <span class="muted small">— аркуш «' + esc(t.src) + '», ' + t.rows.length + ' рядків</span><br><span class="mono small">' + t.cols.map((c) => esc(c.name)).join(', ') + '</span></li>').join('') + '</ul></details>';
+}
+/* ---- задачі від ШІ ---- */
+const MY_PLAN = [
+  [1, 'SELECT кількох потрібних стовпців з LIMIT 20'], [1, 'WHERE з однією конкретною умовою, характерною для цих даних'], [2, 'ORDER BY + LIMIT: топ-10 за числовим показником'],
+  [2, 'CASE, COALESCE або обробка змішаних/порожніх значень'], [3, 'COUNT(*) з GROUP BY за категорією і сортуванням'], [3, 'SUM/AVG/MIN/MAX з GROUP BY і HAVING'],
+  [4, 'JOIN між таблицями за спільним ключем (якщо спільного ключа немає — підзапит IN або порівняння таблиць)'], [4, 'LEFT JOIN або NOT EXISTS: знайти записи без пари / розбіжності між таблицями'],
+  [5, 'Скалярний підзапит (порівняння із середнім) або підзапит у WHERE'], [5, 'CTE (WITH) у два кроки'],
+  [6, 'Віконна функція: RANK або ROW_NUMBER у групі (топ-N у кожній групі)'], [6, 'Частка від загального SUM() OVER () або наростаючий підсумок; підсумковий аналітичний звіт']
+];
+function mySchemaText() {
+  return MY.ds.tables.map((t) => 'Таблиця ' + t.name + ' (з аркуша «' + t.src + '», ' + t.rows.length + ' рядків):\n' + t.cols.map((c) => '  - ' + c.name + ' ' + c.type + (c.orig && c.orig !== c.name ? ' [заголовок у файлі: «' + c.orig.slice(0, 50) + '»]' : '') + '; різних значень: ' + c.distinct + (c.nulls ? '; порожніх: ' + c.nulls : '') + (c.type === 'NUMERIC' ? '; ЗМІШАНИЙ: ' + c.texts + ' текстових значень, напр. ' + c.textEx.map((x) => '«' + x + '»').join(', ') : '') + '; приклади: ' + c.ex.map((x) => '«' + x + '»').join(', ')).join('\n')).join('\n\n');
+}
+function myPrompt(items, prev, errs) {
+  return 'Ти — досвідчений викладач SQL. Учень завантажив власні робочі дані в SQLite і хоче вчитися SQL саме на них. Склади ' + items.length + ' практичних задач, по одній на кожен пункт плану нижче, у вказаному порядку.\n\n' +
+    'СХЕМА БАЗИ:\n' + mySchemaText() + '\n\nПЛАН:\n' + items.map((x, i) => (i + 1) + '. ' + x[1]).join('\n') + '\n\n' +
+    'ВИМОГИ:\n- Діалект SQLite. Лише читання: SELECT або WITH … SELECT (жодних INSERT, UPDATE, DELETE, CREATE, DROP).\n- Імена таблиць і стовпців — точно як у схемі, без лапок.\n' +
+    '- Кожне рішення повертає від 1 до 200 рядків; для довгих списків — LIMIT.\n- Для ЗМІШАНИХ стовпців числа відбирай через typeof(стовпець) IN (\'integer\', \'real\'), а текстові позначки — через typeof(стовпець) = \'text\'.\n' +
+    '- Задачі мають бізнес-сенс саме для цієї предметної області: формулюй як реальні робочі питання керівника чи колеги.\n- Мова — українська. Без вигаданих стовпців.\n' +
+    '- У полі task чітко назви стовпці результату (з псевдонімами через AS, якщо вони обчислені) і порядок сортування.\n- Якщо порядок важливий — ordered: true, і ORDER BY має задавати порядок однозначно (додай другий ключ сортування).\n' +
+    (prev.length ? '- Не повторюй ці задачі: ' + prev.join('; ') + '.\n' : '') + (errs ? '- Минулого разу ці рішення не спрацювали, виправ підхід: ' + errs + '\n' : '') +
+    '\nВІДПОВІДЬ — лише JSON без markdown:\n{"tasks":[{"title":"коротка назва","story":"робоча ситуація, 1–2 речення","task":"що вивести, які стовпці, сортування","learn_title":"назва прийому","learn_text":"пояснення прийому 2–3 речення","syntax":"загальний шаблон синтаксису","hints":["натяк","конкретніша підказка","майже готовий запит"],"solution":"SQL-рішення","explain":"розбір, 1–2 речення","remember":"одне речення-правило","ordered":true}]}';
+}
+const myReadOnly = (q) => /^\s*(SELECT|WITH)\b/i.test(sqlNoComments(q)) && !/\b(INSERT|UPDATE|DELETE|DROP|CREATE|ALTER|REPLACE|ATTACH|PRAGMA)\b/i.test(sqlNoComments(q));
+async function myValidate(S, t) {
+  if (!t || !t.solution || !myReadOnly(t.solution)) return 'не SELECT';
+  let a, b; const d1 = new S.Database(MY.bytes), d2 = new S.Database(MY.rev);
+  try { a = sqlLast(d1.exec(t.solution)); b = sqlLast(d2.exec(t.solution)); } catch (e) { return String(e.message || e); } finally { d1.close(); d2.close(); }
+  if (!a || !a.values.length) return 'порожній результат'; if (a.values.length > 500) return 'забагато рядків';
+  const ka = a.values.map(sqlRowKey), kb = b ? b.values.map(sqlRowKey) : [];
+  if (ka.slice().sort().join('\n') !== kb.slice().sort().join('\n')) return 'неоднозначний результат (залежить від порядку рядків)';
+  if (t.ordered && ka.join('\n') !== kb.join('\n')) t.ordered = false;
+  return '';
+}
+async function myGenerate() {
+  const ai = aiFn(); if (!ai) { MY.err = 'Для генерації задач потрібен ШІ: увійдіть в акаунт (Налаштування → Синхронізація) або додайте ключ.'; render(); return; }
+  MY.err = ''; MY.msg = ''; const S = await sqlLoad(); const out = []; const errsAll = [];
+  const halves = [MY_PLAN.slice(0, 6), MY_PLAN.slice(6)];
+  for (let h = 0; h < halves.length; h++) {
+    MY.busy = 'ШІ складає задачі' + (h ? ' (частина 2 з 2)…' : ' (частина 1 з 2)…'); render();
+    let errs = '';
+    for (let attempt = 0; attempt < 2; attempt++) {
+      let o = null;
+      try { const r = await ai(myPrompt(halves[h], out.map((x) => x.title), errs), { modelTier: 'default', cache: false, max: 8000 }); o = parseAI(r.text); }
+      catch (e) { MY.err = typeof talkErr === 'function' ? talkErr(e) : 'Не вдалося звернутися до ШІ.'; break; }
+      const list = (o && Array.isArray(o.tasks)) ? o.tasks : []; const bad = [];
+      for (let i = 0; i < list.length; i++) {
+        const x = list[i]; const st0 = (halves[h][i] || halves[h][halves[h].length - 1])[0];
+        const t = { id: 'm' + Date.now().toString(36) + h + i + attempt, st: st0, title: String(x.title || 'Задача').slice(0, 80), story: String(x.story || ''), task: String(x.task || ''), learn: [String(x.learn_title || 'Новий прийом'), String(x.learn_text || '')], syntax: String(x.syntax || ''), hints: (Array.isArray(x.hints) ? x.hints : []).map(String).slice(0, 3), solution: String(x.solution || '').trim() + '\n', explain: String(x.explain || ''), remember: String(x.remember || ''), ordered: !!x.ordered, check: false, starter: '-- напишіть запит тут\n', kind: 'sql' };
+        if (!t.hints.length) t.hints = ['Перегляньте блок «Що знадобиться».'];
+        const why = await myValidate(S, t);
+        if (why) bad.push('«' + t.title + '»: ' + why); else if (!out.some((y) => y.solution === t.solution)) out.push(t);
+      }
+      if (list.length && !bad.length) break;
+      errs = bad.join('; '); errsAll.push(...bad);
+      if (out.filter((x) => halves[h].some((p) => p[0] === x.st)).length >= halves[h].length - 1) break;
+    }
+    if (MY.err) break;
+  }
+  out.sort((a, b) => a.st - b.st);
+  if (out.length) {
+    const old = MY.ds.tasks || []; MY.ds.tasks = old.concat(out); MY.ds.tasks.forEach((t, i) => { t.n = i + 1; });
+    await mySet('ds', MY.ds); MY.msg = 'Додано ' + out.length + ' ' + plural(out.length, 'задачу', 'задачі', 'задач') + '. Кожне рішення ШІ перевірено на ваших даних.' + (errsAll.length ? ' Відкинуто зламаних: ' + errsAll.length + '.' : '');
+  } else if (!MY.err) MY.err = 'ШІ не зміг скласти робочих задач для цих даних. Спробуйте ще раз або перевірте, що таблиці мають шапку й дані.';
+  MY.busy = ''; render();
+}
+/* ---- екран «Мої дані» ---- */
+function viewMyData() {
+  if (!MY.loaded) { myLoad(); return '<p class="muted" role="status">Завантаження…</p>'; }
+  const st0 = MY.busy ? '<div class="banner info" role="status">' + esc(MY.busy) + '</div>' : MY.err ? '<div class="banner bad" role="alert">' + esc(MY.err) + '</div>' : MY.msg ? '<div class="banner ok" role="status">' + esc(MY.msg) + '</div>' : '';
+  const picker = '<label class="btn ' + (MY.ds ? 'ghost' : 'primary') + ' pk-file">' + (MY.ds ? 'Завантажити інший файл' : '📁 Вибрати файл (.xlsx або .csv)') + '<input type="file" id="myfile" accept=".xlsx,.csv,.txt" hidden></label>';
+  if (!MY.ds) return '<section class="block"><h2 class="h3">Вчіться SQL на своїх робочих файлах</h2><p>Завантажте таблицю Excel або CSV — план-факт, журнал ремонтів, реєстр техніки. Кожен аркуш стане таблицею бази, і ви зможете писати запити до власних даних, а ШІ складе задачі від простих до складних саме під ваші стовпці.</p>' +
+    '<ul class="sql-fmt-l"><li>Найкраще працюють «плоскі» таблиці: рядок шапки, далі дані. Шапку не в першому рядку я знайду сам.</li><li>Об’єднані клітинки й підсумкові рядки посеред таблиці краще прибрати.</li><li>Назви стовпців стануть короткими: «Рік випуску» → <code>рік_випуску</code>.</li></ul>' +
+    '<p class="muted small">🔒 Файл обробляється й зберігається лише на цьому пристрої. Для генерації задач ШІ отримує тільки назви стовпців і кілька прикладів значень.</p>' + st0 + '<div class="cta-row">' + picker + '</div></section>';
+  const d = MY.ds; const done = (d.tasks || []).filter((t) => (d.done || {})[t.id]).length;
+  let h = st0 + '<section class="block"><div class="pk-stage-h"><h2 class="h3">📁 ' + esc(d.file) + '</h2><span class="chip">' + d.tables.length + ' ' + plural(d.tables.length, 'таблиця', 'таблиці', 'таблиць') + '</span></div>';
+  d.tables.forEach((t) => {
+    const mixed = t.cols.filter((c) => c.type === 'NUMERIC');
+    h += '<details class="sql-schema"><summary><code>' + esc(t.name) + '</code> · ' + t.rows.length + ' рядків · ' + t.cols.length + ' стовпців</summary><p class="muted small">Аркуш «' + esc(t.src) + '», шапка в рядку ' + t.headRow + (t.cut ? '. Взято перші 50 000 рядків.' : '.') + '</p><div class="sql-scroll"><table class="sql-t"><thead><tr><th>стовпець</th><th>тип</th><th>у файлі</th><th>приклади</th></tr></thead><tbody>' +
+      t.cols.map((c) => '<tr><td>' + esc(c.name) + '</td><td>' + esc(c.type === 'NUMERIC' ? 'змішаний' : c.type) + '</td><td>' + esc(c.orig) + '</td><td>' + esc(c.ex.slice(0, 3).join(' · ')) + '</td></tr>').join('') + '</tbody></table></div>' +
+      (mixed.length ? '<p class="small">⚠️ Змішані стовпці (числа й текст разом): ' + mixed.map((c) => '<code>' + esc(c.name) + '</code> — ' + c.texts + ' текстових, напр. «' + esc(c.textEx[0] || '') + '»').join('; ') + '. Числа відбирайте через <code>typeof(стовпець) IN (\'integer\', \'real\')</code>.</p>' : '') + '</details>';
+  });
+  h += '<div class="cta-row">' + picker + '<button class="btn ghost" data-act="myDel">Видалити мої дані</button></div></section>';
+  const ai = aiOn();
+  h += '<section class="block"><div class="pk-stage-h"><h2 class="h3">🧩 Задачі на моїх даних</h2>' + (d.tasks && d.tasks.length ? '<span class="chip">' + done + '/' + d.tasks.length + '</span>' : '') + '</div>' +
+    (d.tasks && d.tasks.length ? '<ol class="pk-list">' + d.tasks.map((t) => { const dn = (d.done || {})[t.id]; return '<li><button class="pk-row' + (dn ? ' done' : '') + '" data-act="spOpen" data-my="1" data-id="' + t.id + '"><span class="pk-n">' + (dn ? '✓' : t.n) + '</span><span class="pk-t">' + esc(t.title) + '<span class="pk-sub">Етап ' + t.st + ' · ' + esc(t.learn[0]) + '</span></span></button></li>'; }).join('') + '</ol>' : '<p class="muted">Задач ще немає.</p>') +
+    '<div class="cta-row"><button class="btn primary" data-act="myGen"' + (MY.busy || !ai ? ' disabled' : '') + '>' + (d.tasks && d.tasks.length ? '✨ Згенерувати ще 12 задач' : '✨ Згенерувати 12 задач (ШІ)') + '</button>' + (d.tasks && d.tasks.length ? '<button class="btn ghost" data-act="myClearTasks">Очистити задачі</button>' : '') + '</div>' +
+    (ai ? '<p class="muted small">ШІ складає задачі від простих до складних (від SELECT до віконних функцій), а застосунок виконує кожне рішення на ваших даних і відкидає зламані.</p>' : '<p class="muted small">Для генерації задач потрібен ШІ: на телефоні — вхід в акаунт (Налаштування → Синхронізація), у браузері — ключ у Налаштуваннях. Пісочниця нижче працює і без ШІ.</p>') + '</section>';
+  h += '<section class="block"><h2 class="h3">🧪 Пісочниця на моїх даних</h2><label class="sr" for="myq">SQL-запит до моїх даних</label><textarea id="myq" class="editor sql-box" spellcheck="false" autocapitalize="off" autocomplete="off" rows="6">' + esc(d.q || 'SELECT * FROM ' + d.tables[0].name + ' LIMIT 20;') + '</textarea>' +
+    '<div class="cta-row"><button class="btn primary" data-act="myRun">Виконати ▸ <kbd>Ctrl+Enter</kbd></button><button class="btn ghost" data-act="myReset">Скинути зміни</button></div><div id="myout" aria-live="polite">' + (MY.boxOut || '') + '</div></section>';
+  return h;
+}
+async function myRun() {
+  const ta = $('#myq'); if (!ta || !MY.bytes) return; MY.ds.q = ta.value; myPersist();
+  const o = $('#myout'); if (o) o.innerHTML = '<div class="banner info">Виконується…</div>';
+  let html;
+  try {
+    const S = await sqlLoad(); if (!MY.box) MY.box = new S.Database(MY.bytes);
+    const t0 = performance.now(); const res = MY.box.exec(ta.value); const ms = Math.round(performance.now() - t0); const ch = MY.box.getRowsModified();
+    html = (res.length ? res.map((r, i) => sqlTable(r, 200, res.length > 1 ? 'Результат ' + (i + 1) : 'Результат')).join('') : '<div class="banner ok">Виконано' + (ch ? ': змінено рядків — ' + ch : '') + '. Ваш файл не змінюється: це копія в пам’яті.</div>') + '<p class="muted small">' + ms + ' мс</p>';
+  } catch (e) { html = '<div class="banner bad"><b>✕ Помилка в SQL</b><p>' + esc(sqlExplain(e && e.message)) + '</p><p class="mono small raw">' + esc(String((e && e.message) || e)) + '</p></div>'; }
+  MY.boxOut = html; const o2 = $('#myout'); if (o2) o2.innerHTML = html;
+}
+root.addEventListener('change', (e) => { if (e.target && e.target.id === 'myfile' && e.target.files && e.target.files[0]) { try { if (MY.box) MY.box.close(); } catch (x) { /* ignore */ } MY.box = null; MY.boxOut = ''; myImport(e.target.files[0]); } });
+root.addEventListener('click', (e) => {
+  const t = e.target.closest('[data-act]'); if (!t || t.disabled) return; const a = t.dataset.act;
+  if (a === 'myGen') myGenerate();
+  else if (a === 'myRun') myRun();
+  else if (a === 'myReset') { try { if (MY.box) MY.box.close(); } catch (x) { /* ignore */ } MY.box = null; MY.boxOut = '<div class="banner ok">Пісочницю повернуто до даних з файлу.</div>'; const o = $('#myout'); if (o) o.innerHTML = MY.boxOut; }
+  else if (a === 'myDel') { if (t.dataset.sure) { mySet('ds', null); MY.ds = null; MY.bytes = MY.rev = null; MY.box = null; MY.boxOut = ''; MY.msg = 'Дані видалено з цього пристрою.'; MY.err = ''; render(); } else { t.dataset.sure = '1'; t.textContent = 'Точно видалити? Натисніть ще раз'; } }
+  else if (a === 'myClearTasks') { if (t.dataset.sure) { MY.ds.tasks = []; MY.ds.done = {}; MY.ds.code = {}; MY.ds.hints = {}; MY.ds.shown = {}; mySet('ds', MY.ds); render(); } else { t.dataset.sure = '1'; t.textContent = 'Точно очистити? Натисніть ще раз'; } }
+});
+root.addEventListener('keydown', (e) => { if (e.target && e.target.id === 'myq' && e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); myRun(); } });
 
 /* ===== Головне меню (глобальне): розділи й курси ===== */
 const SECTIONS = [
